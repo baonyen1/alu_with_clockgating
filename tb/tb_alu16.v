@@ -5,12 +5,13 @@
 // every style, so the activity numbers are directly comparable.
 //
 //   * Reference model built on behavioural operators, 2-cycle expected queue.
-//   * Directed vectors: corner operands on every opcode 0..15, all shift amounts.
+//   * Directed vectors: corner operands on all 16 opcodes, all shift amounts.
 //   * Reset while the clocks are gated off.
 //   * Three workloads, NOPS operations each:
 //       W1 idle-heavy : about 10 % of cycles carry an operation
 //       W2 bursts     : 64 operations on one unit, then the next unit
-//       W3 mixed      : a random opcode on every cycle
+//       W3 mixed      : a random unit on every cycle
+//     In W1 and W3 each of the three units is equally likely.
 //   * Activity per workload:
 //       clock-pin events = rising edges at the flop clock pins (edges x width)
 //       register toggles = bit flips on the register bank outputs
@@ -67,6 +68,7 @@ module tb_alu16;
 
     parameter GATE_STYLE = 3;
     parameter NOPS       = 20000;
+    parameter TEST_EN    = 0;       // 1: scan mode, every clock gate forced open
 
     reg         clk = 1'b0;
     reg         rst_n = 1'b0;
@@ -81,7 +83,7 @@ module tb_alu16;
     alu16_top #(.GATE_STYLE(GATE_STYLE)) dut (
         .clk       (clk),
         .rst_n     (rst_n),
-        .test_en_i (1'b0),
+        .test_en_i (TEST_EN != 0),
         .valid_i   (valid_i),
         .op_i      (op_i),
         .a_i       (a_i),
@@ -101,31 +103,41 @@ module tb_alu16;
         reg [31:0] r;
         reg [16:0] t;
         reg [15:0] s;
+        reg [15:0] x, y;
+        reg        ci;
+        reg        arith;
         reg signed [31:0] m;
         reg z, n, c, v;
         begin
             r = 32'd0; c = 1'b0; v = 1'b0; s = 16'd0;
+            x = a; y = b; ci = 1'b0; arith = 1'b1;
             case (op)
-                4'd0: begin
-                    t = {1'b0, a} + {1'b0, b};
-                    r = {16'd0, t[15:0]};
-                    c = t[16];
-                    v = (a[15] == b[15]) && (t[15] != a[15]);
-                end
-                4'd1: begin
-                    t = {1'b0, a} + {1'b0, ~b} + 17'd1;
-                    r = {16'd0, t[15:0]};
-                    c = t[16];
-                    v = (a[15] != b[15]) && (t[15] != a[15]);
-                end
-                4'd2: begin s = a & b;                  r = {16'd0, s}; end
-                4'd3: begin s = a | b;                  r = {16'd0, s}; end
-                4'd4: begin s = a ^ b;                  r = {16'd0, s}; end
-                4'd5: begin s = a << b[3:0];            r = {16'd0, s}; end
-                4'd6: begin s = a >> b[3:0];            r = {16'd0, s}; end
-                4'd7: begin s = $signed(a) >>> b[3:0];  r = {16'd0, s}; end
-                4'd8: begin m = $signed(a) * $signed(b); r = m; end
-                default: r = 32'd0;
+                4'd0:  begin x = a;  y = b;        ci = 1'b0; end   // ADD
+                4'd1:  begin x = a;  y = ~b;       ci = 1'b1; end   // SUB
+                4'd9:  begin x = a;  y = 16'h0000; ci = 1'b1; end   // INC
+                4'd10: begin x = a;  y = 16'hFFFF; ci = 1'b0; end   // DEC
+                4'd11: begin x = ~a; y = 16'h0000; ci = 1'b1; end   // NEG
+                default: arith = 1'b0;
+            endcase
+            if (arith) begin
+                t = {1'b0, x} + {1'b0, y} + {16'd0, ci};
+                r = {16'd0, t[15:0]};
+                c = t[16];
+                v = (x[15] == y[15]) && (t[15] != x[15]);
+            end
+            case (op)
+                4'd2:  begin s = a & b;                  r = {16'd0, s}; end
+                4'd3:  begin s = a | b;                  r = {16'd0, s}; end
+                4'd4:  begin s = a ^ b;                  r = {16'd0, s}; end
+                4'd5:  begin s = a << b[3:0];            r = {16'd0, s}; end
+                4'd6:  begin s = a >> b[3:0];            r = {16'd0, s}; end
+                4'd7:  begin s = $signed(a) >>> b[3:0];  r = {16'd0, s}; end
+                4'd8:  begin m = $signed(a) * $signed(b); r = m; end
+                4'd12: begin s = ~a;                     r = {16'd0, s}; end
+                4'd13: begin s = ~(a & b);               r = {16'd0, s}; end
+                4'd14: begin s = ~(a | b);               r = {16'd0, s}; end
+                4'd15: begin s = ~(a ^ b);               r = {16'd0, s}; end
+                default: ;
             endcase
             if (op == 4'd8) begin z = (r == 32'd0);        n = r[31]; end
             else            begin z = (r[15:0] == 16'd0);  n = r[15]; end
@@ -196,13 +208,18 @@ module tb_alu16;
 
     task act_report;
         input [8*2-1:0] name;
+        integer dup;
         begin
             counting = 1'b0;
+            // In style 0 the three operand banks load the same data on every
+            // cycle, so they are one register in hardware (Yosys merges them:
+            // 74 flops, not 138). Count that shared bank once.
+            dup = (GATE_STYLE == 0) ? 0 : 1;
             $display("ACT style=%0d wl=%0s cycles=%0d clk_add=%0d clk_log=%0d clk_mul=%0d clk_out=%0d clk_total=%0d reg_toggles=%0d unit_add=%0d unit_log=%0d unit_mul=%0d unit_total=%0d",
                      GATE_STYLE, name, cycles - cyc_start,
-                     m_add.clk_events, m_log.clk_events, m_mul.clk_events, m_out.clk_events,
-                     m_add.clk_events + m_log.clk_events + m_mul.clk_events + m_out.clk_events,
-                     m_add.dat_toggles + m_log.dat_toggles + m_mul.dat_toggles + m_out.dat_toggles,
+                     m_add.clk_events, dup * m_log.clk_events, dup * m_mul.clk_events, m_out.clk_events,
+                     m_add.clk_events + dup * (m_log.clk_events + m_mul.clk_events) + m_out.clk_events,
+                     m_add.dat_toggles + dup * (m_log.dat_toggles + m_mul.dat_toggles) + m_out.dat_toggles,
                      m_u_add.dat_toggles, m_u_log.dat_toggles, m_u_mul.dat_toggles,
                      m_u_add.dat_toggles + m_u_log.dat_toggles + m_u_mul.dat_toggles);
         end
@@ -235,11 +252,18 @@ module tb_alu16;
 
     function [3:0] unit_op;   // random opcode inside one unit: 0 add, 1 log, 2 mul
         input integer unit;
+        integer r;
         begin
             case (unit)
-                0:       unit_op = $urandom % 2;
-                1:       unit_op = 2 + ($urandom % 6);
-                default: unit_op = 4'd8;
+                0: begin                       // ADD SUB INC DEC NEG
+                    r = $urandom % 5;
+                    unit_op = (r < 2) ? r : (7 + r);
+                end
+                1: begin                       // 2..7 and 12..15
+                    r = $urandom % 10;
+                    unit_op = (r < 6) ? (2 + r) : (6 + r);
+                end
+                default: unit_op = 4'd8;       // MUL
             endcase
         end
     endfunction
@@ -260,7 +284,7 @@ module tb_alu16;
         rst_n = 1'b1;
         idle(2);
 
-        // ---- Directed: corner cross on every opcode, reserved ones included.
+        // ---- Directed: corner cross on all 16 opcodes.
         for (k = 0; k < 16; k = k + 1)
             for (i = 0; i < 5; i = i + 1)
                 for (j = 0; j < 5; j = j + 1)
@@ -294,7 +318,7 @@ module tb_alu16;
         n = 0;
         while (n < NOPS) begin
             if (($urandom % 10) == 0) begin
-                drive(1'b1, $urandom % 9, $urandom, $urandom);
+                drive(1'b1, unit_op($urandom % 3), $urandom, $urandom);
                 n = n + 1;
             end else
                 drive(1'b0, 4'd0, 16'd0, 16'd0);
@@ -312,10 +336,10 @@ module tb_alu16;
         idle(4);
         act_report("W2");
 
-        // ---- W3: random opcode on every cycle.
+        // ---- W3: random unit on every cycle.
         act_begin;
         for (n = 0; n < NOPS; n = n + 1)
-            drive(1'b1, $urandom % 9, $urandom, $urandom);
+            drive(1'b1, unit_op($urandom % 3), $urandom, $urandom);
         idle(4);
         act_report("W3");
 

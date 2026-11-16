@@ -102,3 +102,12 @@
 - [ ] Step 2: Run `make all`. Expect all benches `PASS`, and Yosys latch count 0 for styles 0 to 2 and 4 for style 3.
 - [ ] Step 3: README: architecture, how to run, measured activity table per workload and style, synthesis cell counts, the AND-gate glitch result, limitations, references.
 - [ ] Step 4: Commit.
+
+---
+
+## As-built notes (2026-11-16)
+
+- Tasks 1 to 6 are complete; `make all` passes.
+- After Task 5 the owner supplied a base paper (Shinde et al., IRJET 2017). Opcodes 9 to 15, reserved in this plan, now carry INC, DEC, NEG, NOT, NAND, NOR, XNOR. Review Focus item 5 (reserved opcodes) no longer applies.
+- Style 0: the testbench counts the three identical operand banks once, because synthesis merges them.
+- Task 6: the Yosys commands are in the Makefile; `syn/synth.ys.in` was not created.

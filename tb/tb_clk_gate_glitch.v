@@ -34,6 +34,13 @@ module tb_clk_gate_glitch;
     always @(posedge g_lat) if (counting) n_lat = n_lat + 1;
     always @(posedge g_and) if (counting) n_and = n_and + 1;
 
+`ifdef DUMP
+    initial begin
+        $dumpfile("glitch.vcd");
+        $dumpvars(0, tb_clk_gate_glitch);
+    end
+`endif
+
     initial begin
         // Start counting in a low phase, after the gates have settled.
         #12 counting = 1'b1;

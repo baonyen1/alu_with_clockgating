@@ -1,4 +1,4 @@
-// Unit bench for logic_shift16: opcodes 2..7 plus the "other opcode gives zero" rule.
+// Unit bench for logic_shift16: opcodes 2..7 and 12..15, plus the "other opcode gives zero" rule.
 `timescale 1ns/1ps
 
 module tb_logic_shift16;
@@ -23,6 +23,10 @@ module tb_logic_shift16;
                 4'd5:    exp_y = a << b[3:0];
                 4'd6:    exp_y = a >> b[3:0];
                 4'd7:    exp_y = $signed(a) >>> b[3:0];
+                4'd12:   exp_y = ~a;
+                4'd13:   exp_y = ~(a & b);
+                4'd14:   exp_y = ~(a | b);
+                4'd15:   exp_y = ~(a ^ b);
                 default: exp_y = 16'h0000;
             endcase
             if (y !== exp_y) begin
@@ -46,7 +50,9 @@ module tb_logic_shift16;
                 end
 
         for (i = 0; i < 20000; i = i + 1) begin
-            op = 2 + ($urandom % 6); a = $random; b = $random; check;
+            k = $urandom % 10;
+            op = (k < 6) ? (2 + k) : (6 + k);   // 2..7 or 12..15
+            a = $random; b = $random; check;
         end
 
         if (errors == 0) $display("PASS tb_logic_shift16");
